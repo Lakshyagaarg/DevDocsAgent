@@ -1,0 +1,8 @@
+ARG PYTHON_VERSION=3.11
+FROM python:${PYTHON_VERSION}-slim
+
+ARG INSTALL_CMD="pip install -e ."
+WORKDIR /repo
+
+COPY . .
+RUN pip install --no-cache-dir pytest && sh -c "$INSTALL_CMD"
