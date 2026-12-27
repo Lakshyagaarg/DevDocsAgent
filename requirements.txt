@@ -1,0 +1,32 @@
+
+# ==========================================
+# DevDocs Agent - Project Dependencies
+# ==========================================
+
+# 1. Python Code Parsing
+tree-sitter
+tree-sitter-python
+
+# 2. Retrieval and Search
+rank-bm25
+faiss-cpu
+sentence-transformers
+
+# 3. Data Validation and Schemas
+pydantic>=2,<3
+
+# 4. LLM Integration (Gemini)
+google-genai
+
+# 5. Testing
+pytest
+
+# 6. User Interface
+streamlit
+
+# 7. Environment Configuration
+python-dotenv
+
+# 8. Numerical and Data Processing
+numpy
+
