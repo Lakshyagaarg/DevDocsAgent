@@ -9,11 +9,13 @@ if str(ROOT_DIR) not in sys.path:
 
 import streamlit as st
 
-from app.pipeline import DiagnosisResult, diagnose_local_repo, run_diagnosis_pipeline
-from app.schemas import Frame, Trace
-
-
-from app.pipeline import DiagnosisResult, diagnose_local_repo, run_diagnosis_pipeline
+from app.pipeline import (
+    DiagnosisResult,
+    RepairResult,
+    diagnose_local_repo,
+    repair_local_repo,
+    run_diagnosis_pipeline,
+)
 from app.schemas import Frame, Trace
 
 
@@ -36,13 +38,71 @@ def _parse_frames(raw_frames: str) -> list[Frame]:
     return frames
 
 
+def _render_diagnosis(result: DiagnosisResult) -> None:
+    st.subheader("Diagnosis")
+    st.write(result.diagnosis.explanation)
+
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Indexed chunks", len(result.chunks))
+    m2.metric("Verified citations", len(result.valid_citations))
+    m3.metric("Rejected citations", len(result.rejected_citations))
+
+    st.subheader("Verified Citations")
+    if result.valid_citations:
+        for c in result.valid_citations:
+            with st.expander(f"{c.file}:{c.start_line}-{c.end_line}", expanded=True):
+                st.code(c.snippet, language="python")
+    else:
+        st.warning("No verified citations returned.")
+
+    if result.rejected_citations:
+        st.subheader("Rejected Citations")
+        for c, reason in result.rejected_citations:
+            with st.expander(f"{c.file}:{c.start_line}-{c.end_line} — {reason}"):
+                st.code(c.snippet, language="python")
+
+    with st.expander("Retrieved chunks sent to LLM"):
+        for chunk in result.retrieved_chunks:
+            st.markdown(
+                f"**{chunk.symbol}** (`{chunk.file}:{chunk.start_line}-{chunk.end_line}`)"
+            )
+            st.code(chunk.code, language="python")
+
+
+def _render_repair(repair: RepairResult) -> None:
+    st.divider()
+    st.subheader("Verification Status")
+    if repair.status == "verified":
+        st.success(f"Status: {repair.status} — {repair.reason}")
+    else:
+        st.warning(f"Status: {repair.status} — {repair.reason}")
+
+    st.subheader("Generated Reproduction Test")
+    if repair.repro_test is not None:
+        st.caption(f"File: `{repair.repro_test.file_path}` — {repair.repro_test.rationale}")
+        st.code(repair.repro_test.code, language="python")
+    else:
+        st.info("No reproduction test generated.")
+
+    st.subheader("Generated Patch Diff")
+    if repair.patch is not None:
+        st.caption(f"Summary: {repair.patch.summary}")
+        st.code(repair.patch.diff, language="diff")
+    else:
+        st.info("No patch generated.")
+
+
 def main() -> None:
     st.set_page_config(page_title="DevDocs Agent", layout="wide")
     st.title("DevDocs Agent")
-    st.caption("Stack trace diagnosis with hybrid retrieval and verified source citations")
+    st.caption("Stack trace diagnosis, reproduction test, and patch diff preview")
 
     with st.sidebar:
-        st.header("Source & Retrieval")
+        st.header("Source & Mode")
+        run_mode = st.radio(
+            "Pipeline action",
+            ["Diagnose only", "Diagnose + Test + Patch"],
+        )
         source_mode = st.radio("Repository source", ["Local path", "Git URL + SHA"])
         retrieval_mode = st.selectbox(
             "Retrieval mode",
@@ -69,7 +129,9 @@ def main() -> None:
     with col1:
         exception_type = st.text_input("Exception type", value="ValueError")
     with col2:
-        message = st.text_input("Exception message", value="max_lines must be greater than 0")
+        message = st.text_input(
+            "Exception message", value="max_lines must be greater than 0"
+        )
 
     raw_frames = st.text_area(
         "Stack frames (one per line: file:line:function)",
@@ -77,7 +139,8 @@ def main() -> None:
         height=120,
     )
 
-    if st.button("Diagnose", type="primary"):
+    button_label = "Diagnose" if run_mode == "Diagnose only" else "Generate Test & Patch"
+    if st.button(button_label, type="primary"):
         try:
             frames = _parse_frames(raw_frames)
             trace = Trace(
@@ -86,61 +149,57 @@ def main() -> None:
                 frames=frames,
             )
 
-            with st.spinner("Running chunking, hybrid retrieval, diagnosis, and citation checks..."):
-                if source_mode == "Local path":
-                    result = diagnose_local_repo(
+            with st.spinner("Running pipeline..."):
+                if run_mode == "Diagnose + Test + Patch":
+                    if source_mode != "Local path":
+                        raise ValueError(
+                            "Full test/patch generation currently uses 'Local path'. "
+                            "Clone the commit locally or use 'Diagnose only' for Git URL + SHA."
+                        )
+                    repair_res = repair_local_repo(
                         repo_dir=repo_path.strip(),
                         trace=trace,
                         top_k=top_k,
                         mode=retrieval_mode,
                     )
+                    st.session_state["last_diag"] = repair_res.diagnosis_result
+                    st.session_state["last_repair"] = repair_res
                 else:
-                    result = run_diagnosis_pipeline(
-                        repo_url=repo_url.strip(),
-                        commit_sha=commit_sha.strip(),
-                        trace=trace,
-                        top_k=top_k,
-                        mode=retrieval_mode,
-                    )
+                    if source_mode == "Local path":
+                        diag_res = diagnose_local_repo(
+                            repo_dir=repo_path.strip(),
+                            trace=trace,
+                            top_k=top_k,
+                            mode=retrieval_mode,
+                        )
+                    else:
+                        diag_res = run_diagnosis_pipeline(
+                            repo_url=repo_url.strip(),
+                            commit_sha=commit_sha.strip(),
+                            trace=trace,
+                            top_k=top_k,
+                            mode=retrieval_mode,
+                        )
+                    st.session_state["last_diag"] = diag_res
+                    st.session_state.pop("last_repair", None)
 
-            st.session_state["last_result"] = result
             st.session_state.pop("last_error", None)
         except Exception as exc:
-            st.session_state.pop("last_result", None)
+            st.session_state.pop("last_diag", None)
+            st.session_state.pop("last_repair", None)
             st.session_state["last_error"] = str(exc)
 
     if "last_error" in st.session_state:
-        st.error(f"Diagnosis failed: {st.session_state['last_error']}")
+        st.error(f"Pipeline failed: {st.session_state['last_error']}")
 
-    result: DiagnosisResult | None = st.session_state.get("last_result")
-    if result is not None:
+    diag: DiagnosisResult | None = st.session_state.get("last_diag")
+    if diag is not None:
         st.divider()
-        st.subheader("Diagnosis")
-        st.write(result.diagnosis.explanation)
+        _render_diagnosis(diag)
 
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Indexed chunks", len(result.chunks))
-        m2.metric("Verified citations", len(result.valid_citations))
-        m3.metric("Rejected citations", len(result.rejected_citations))
-
-        st.subheader("Verified Citations")
-        if result.valid_citations:
-            for c in result.valid_citations:
-                with st.expander(f"{c.file}:{c.start_line}-{c.end_line}", expanded=True):
-                    st.code(c.snippet, language="python")
-        else:
-            st.warning("No verified citations returned.")
-
-        if result.rejected_citations:
-            st.subheader("Rejected Citations")
-            for c, reason in result.rejected_citations:
-                with st.expander(f"{c.file}:{c.start_line}-{c.end_line} — {reason}"):
-                    st.code(c.snippet, language="python")
-
-        with st.expander("Retrieved chunks sent to LLM"):
-            for chunk in result.retrieved_chunks:
-                st.markdown(f"**{chunk.symbol}** (`{chunk.file}:{chunk.start_line}-{chunk.end_line}`)")
-                st.code(chunk.code, language="python")
+    repair: RepairResult | None = st.session_state.get("last_repair")
+    if repair is not None:
+        _render_repair(repair)
 
 
 if __name__ == "__main__":
