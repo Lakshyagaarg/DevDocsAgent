@@ -1,0 +1,24 @@
+﻿[
+  {
+    "id": "smoke-chunker",
+    "local_repo_dir": ".",
+    "repo_url": "",
+    "buggy_sha": "",
+    "fixed_sha": "",
+    "python_version": "3.13",
+    "install_cmd": "",
+    "test_cmd": "pytest tests/test_chunker.py",
+    "trace": {
+      "exception_type": "ValueError",
+      "message": "max_lines must be greater than 0",
+      "frames": [
+        {
+          "file": "app/ingest/chunker.py",
+          "line": 205,
+          "function": "chunk_repo"
+        }
+      ]
+    },
+    "root_cause_file": "app/ingest/chunker.py"
+  }
+]
